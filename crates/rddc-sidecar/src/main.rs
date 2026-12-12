@@ -86,7 +86,12 @@ enum Command {
         g: GenerateArgs,
     },
     /// Summarize a sidecar: counts, sets, subjects, sensitivity.
-    Inspect { sidecar: PathBuf },
+    Inspect {
+        sidecar: PathBuf,
+        /// List each file instead, as JSON: class, modality, sensitivity and file sets.
+        #[arg(long)]
+        files: bool,
+    },
     /// Print bundled artifacts.
     Schema(SchemaArgs),
 }
@@ -304,6 +309,9 @@ struct SchemaArgs {
     /// The JSON-LD context.
     #[arg(long)]
     context: bool,
+    /// Each file class's modality, sensitivity and file set class, as JSON.
+    #[arg(long)]
+    classes: bool,
     /// Tool, schema and rddc-model versions.
     #[arg(long)]
     version: bool,
@@ -350,8 +358,12 @@ fn run(cmd: Command, ui: &Ui) -> Result<ExitCode> {
         Command::Validate(a) => validate_cmd(&a, ui),
         Command::Confirm(a) => confirm_cmd(&a, ui),
         Command::Notice(a) => notice_cmd(&a, ui),
-        Command::Inspect { sidecar } => {
+        Command::Inspect { sidecar, files } => {
             let sc = rio::read_sidecar(&sidecar)?;
+            if files {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "files": inspect::files(&sc) }))?);
+                return Ok(ExitCode::SUCCESS);
+            }
             let s = inspect::summarize(&sc);
             match ui.format {
                 Format::Json => println!("{}", serde_json::to_string_pretty(&s)?),
@@ -366,6 +378,8 @@ fn run(cmd: Command, ui: &Ui) -> Result<ExitCode> {
                 print!("{}", artifacts::SOURCE_DESCRIPTOR_SCHEMA);
             } else if a.context {
                 print!("{}", artifacts::CONTEXT);
+            } else if a.classes {
+                println!("{}", serde_json::to_string_pretty(&artifacts::file_classes())?);
             } else {
                 println!("rddc-sidecar {}", long_version());
             }

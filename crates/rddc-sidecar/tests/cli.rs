@@ -363,4 +363,93 @@ fn schema_and_version() {
     let o = run(&["schema", "--json-schema"]);
     let s: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(s["version"], "0.1.0");
+    let o = run(&["schema", "--classes"]);
+    let c: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(c["schemaVersion"], "0.1.0");
+    assert_eq!(c["tool"], serde_json::json!({"name": "rddc-sidecar", "version": env!("CARGO_PKG_VERSION")}));
+    assert!(v.contains(c["rddcModel"].as_str().unwrap()), "{v}");
+    assert_eq!(
+        c["fileClasses"]["rddc:OmopTableFile"],
+        serde_json::json!({
+            "modality": "clinical_omop",
+            "fixedSensitivity": {},
+            "defaultSensitivity": {"containsBiometricIdentifiers": false},
+            "fileSetClass": "rddc:OmopCdmInstance",
+        })
+    );
+}
+
+#[test]
+fn inspect_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures().join("golden/omop54.json")).unwrap()).unwrap();
+    let items = doc["distribution"].as_array_mut().unwrap();
+    // Members from the globs alone, as in a set whose hasPart the generator left out.
+    let set = items.iter_mut().find(|d| d["@id"] == "omop_cdm_instance").unwrap();
+    set.as_object_mut().unwrap().remove("hasPart");
+    set["excludes"] = serde_json::json!(["death.csv"]);
+    // A second set, so person.csv belongs to two.
+    let mut person_only = set.clone();
+    person_only["@id"] = "person_only".into();
+    person_only["includes"] = serde_json::json!(["person.csv"]);
+    person_only.as_object_mut().unwrap().remove("excludes");
+    items.push(person_only);
+    let person_id = items.iter().find(|d| d["contentUrl"] == "person.csv").unwrap()["@id"].clone();
+    let location = items.iter_mut().find(|d| d["contentUrl"] == "location.csv").unwrap();
+    location["sensitivity"] = serde_json::json!({"containsDates": false});
+    // The batch overrides OmopTableFile's default containsBiometricIdentifiers false.
+    doc["sensitivity"]["containsBiometricIdentifiers"] = true.into();
+    let path = tmp.path().join("_sidecar.json");
+    std::fs::write(&path, serde_json::to_string(&doc).unwrap()).unwrap();
+    let p = path.to_str().unwrap();
+
+    let o = run(&["inspect", p, "--files"]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.stdout, run(&["inspect", p, "--files", "--format", "json"]).stdout);
+    let out: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let files = out["files"].as_array().unwrap();
+    let urls: Vec<_> = files.iter().map(|f| &f["contentUrl"]).collect();
+    let want: Vec<_> = doc["distribution"].as_array().unwrap().iter().filter_map(|d| d.get("contentUrl")).collect();
+    assert_eq!(urls, want);
+    assert_eq!(files.len(), 14);
+    let file = |url: &str| files.iter().find(|f| f["contentUrl"] == url).unwrap();
+    let person = file("person.csv");
+    assert_eq!(
+        person,
+        &serde_json::json!({
+            "contentUrl": "person.csv",
+            "@id": person_id,
+            "additionalType": "rddc:OmopTableFile",
+            "modality": "clinical_omop",
+            "sensitivity": {
+                "directIdentifiersRemoved": true,
+                "synthetic": false,
+                "containsDates": true,
+                "containsSubStateGeography": true,
+                "containsFreeText": true,
+                "containsBiometricIdentifiers": true,
+            },
+            "fileSets": [
+                {"@id": "omop_cdm_instance", "conformsTo": ["https://ohdsi.github.io/CommonDataModel/cdm54.html"]},
+                {"@id": "person_only", "conformsTo": ["https://ohdsi.github.io/CommonDataModel/cdm54.html"]},
+            ],
+        })
+    );
+    for f in files.iter().filter(|f| f["contentUrl"] != "death.csv") {
+        assert_eq!(f["fileSets"][0]["@id"], "omop_cdm_instance", "{}", f["contentUrl"]);
+    }
+    assert_eq!(file("death.csv")["fileSets"], serde_json::json!([]));
+    assert_eq!(file("location.csv")["sensitivity"]["containsDates"], false);
+
+    // The batch overrides a class default; when the batch is silent the default applies, and a
+    // flag the class says nothing about (patients.csv) is unknown, written as true.
+    let o = run(&["inspect", fixtures().join("golden/tabular_join.json").to_str().unwrap(), "--files"]);
+    let out: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let dictionary = &out["files"][0];
+    assert_eq!(dictionary["additionalType"], "rddc:DocumentationFile");
+    assert_eq!(dictionary["fileSets"], serde_json::json!([{"@id": "tabular_dataset", "conformsTo": []}]));
+    assert_eq!(dictionary["sensitivity"]["containsDates"], true);
+    assert_eq!(dictionary["sensitivity"]["containsFreeText"], false);
+    assert_eq!(out["files"][1]["sensitivity"]["containsFreeText"], true);
 }

@@ -146,8 +146,7 @@
   "registerVersion": "2026-10-20",
   "sensitivity": {
     "directIdentifiersRemoved": true,
-    "containsDates": true,
-    "containsFreeText": true
+    "containsDates": true
   },
   "subjects": [],
   "distribution": [
@@ -329,11 +328,6 @@
     },
     {
       "fieldPath": "/sensitivity/containsDates",
-      "origin": "detected",
-      "method": "content"
-    },
-    {
-      "fieldPath": "/sensitivity/containsFreeText",
       "origin": "detected",
       "method": "content"
     },

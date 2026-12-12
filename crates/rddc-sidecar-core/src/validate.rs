@@ -164,7 +164,8 @@ impl Ctx<'_> {
     }
 }
 
-fn check(sc: &Sidecar, store: Option<&dyn BatchStore>, opts: &ValidateOptions, out: &mut Vec<Finding>) {
+/// What each `@id` names. A reused `@id` names its first node.
+fn nodes(sc: &Sidecar) -> HashMap<&str, Node> {
     let mut nodes = HashMap::new();
     nodes.insert(sc.id.as_str(), Node::Sidecar);
     for (i, d) in sc.distribution.iter().enumerate() {
@@ -180,7 +181,11 @@ fn check(sc: &Sidecar, store: Option<&dyn BatchStore>, opts: &ValidateOptions, o
             nodes.entry(f.id.as_str()).or_insert(Node::Field);
         }
     }
-    let ctx = Ctx { sc, opts, nodes, id_sev: if sc.is_synthetic() { W } else { E } };
+    nodes
+}
+
+fn check(sc: &Sidecar, store: Option<&dyn BatchStore>, opts: &ValidateOptions, out: &mut Vec<Finding>) {
+    let ctx = Ctx { sc, opts, nodes: nodes(sc), id_sev: if sc.is_synthetic() { W } else { E } };
     conforms_to(&ctx, out);
     identity(&ctx, out);
     if let Some(store) = store {
@@ -502,11 +507,17 @@ fn content_rules(
     Ok(())
 }
 
+/// Each file set with its members (`distribution` indices), as validation reads them.
+pub fn file_sets(sc: &Sidecar) -> Vec<(&FileSet, Vec<usize>)> {
+    let nodes = nodes(sc);
+    sc.sets().map(|(_, s)| (s, set_members(sc, &nodes, s))).collect()
+}
+
 /// Members of a set: `hasPart` plus files matched by `includes` minus `excludes`.
-fn set_members(ctx: &Ctx, s: &FileSet) -> Vec<usize> {
+fn set_members(sc: &Sidecar, nodes: &HashMap<&str, Node>, s: &FileSet) -> Vec<usize> {
     let mut m: BTreeSet<usize> = BTreeSet::new();
     for p in s.has_part.iter().flatten() {
-        if let Some(Node::File(i)) = ctx.nodes.get(p.id.as_str()) {
+        if let Some(Node::File(i)) = nodes.get(p.id.as_str()) {
             m.insert(*i);
         }
     }
@@ -514,7 +525,7 @@ fn set_members(ctx: &Ctx, s: &FileSet) -> Vec<usize> {
     let exc = s.excludes.as_deref().map(batch::glob_set);
     if let Some(Ok(inc)) = inc {
         let exc = exc.and_then(|e| e.ok());
-        for (i, f) in ctx.sc.files() {
+        for (i, f) in sc.files() {
             if inc.is_match(&f.content_url) && !exc.as_ref().is_some_and(|e| e.is_match(&f.content_url)) {
                 m.insert(i);
             }
@@ -815,7 +826,7 @@ fn conformance(ctx: &Ctx, out: &mut Vec<Finding>) {
     let sc = ctx.sc;
     let mut assigned: HashSet<usize> = HashSet::new();
     for (i, s) in sc.sets() {
-        let members = set_members(ctx, s);
+        let members = set_members(sc, &ctx.nodes, s);
         assigned.extend(members.iter().copied());
         if let Some(allowed) = allowed_members(s.additional_type) {
             for &m in &members {
@@ -875,15 +886,7 @@ fn conformance(ctx: &Ctx, out: &mut Vec<Finding>) {
         }
     }
     for (i, f) in sc.files() {
-        let standard = matches!(
-            f.additional_type,
-            FileClass::FhirBundleFile
-                | FileClass::FhirResourceFile
-                | FileClass::FhirNdjsonFile
-                | FileClass::OmopTableFile
-                | FileClass::CcdaDocumentFile
-        );
-        if standard && !assigned.contains(&i) {
+        if f.additional_type.file_set_class().is_some() && !assigned.contains(&i) {
             out.push(
                 Finding::new(
                     W,

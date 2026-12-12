@@ -190,22 +190,28 @@ string_enum!(
     }
 );
 
-/// A sensitivity flag value a class fixes (the `contains*` and `biometric`
-/// annotations in `data.yaml`). A file never sets a flag its class fixes.
+/// What a class says about a sensitivity flag (the `contains*` and `biometric`
+/// annotations in `data.yaml`). `Always` and `NotApplicable` fix the flag, so a
+/// file never sets it; `Default` (`false`) is the class default, which the file
+/// or the batch can override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fixed {
-    /// The format cannot carry the content.
-    False,
+pub enum ClassFlag {
+    /// `false`: the value when neither the file nor the batch sets the flag.
+    Default,
     /// Every file of the class carries it.
     Always,
     /// The flag does not apply to the format (genomics and index files).
     NotApplicable,
 }
 
-impl Fixed {
+impl ClassFlag {
     /// The effective boolean: `n/a` counts as not containing the content.
     pub fn as_bool(self) -> bool {
-        self == Fixed::Always
+        self == ClassFlag::Always
+    }
+    /// Whether the class fixes the flag, so a file cannot set it.
+    pub fn fixes(self) -> bool {
+        self != ClassFlag::Default
     }
 }
 
@@ -243,27 +249,29 @@ impl FileClass {
             GenericFile => Modality::Other,
         }
     }
-    /// The value the class fixes for a sensitivity flag, if any.
-    pub fn fixed(self, f: Flag) -> Option<Fixed> {
+    /// What the class says about a sensitivity flag, if anything.
+    pub fn class_flag(self, f: Flag) -> Option<ClassFlag> {
         use FileClass::*;
         let (dates, geo, text, bio) = match self {
             FastqFile | UnalignedBamFile | BamFile | CramFile | GermlineVariantFile | SomaticVariantFile
             | GeneExpressionFile | IndexFile => {
-                let n = Some(Fixed::NotApplicable);
+                let n = Some(ClassFlag::NotApplicable);
                 (n, n, n, n)
             }
-            OmopTableFile | IntakeFormFile | DicomWaveformFile => (None, None, None, Some(Fixed::False)),
-            ConsentFile | SensorMeasureFile => (None, Some(Fixed::False), Some(Fixed::False), Some(Fixed::False)),
-            GeneticTestResultFile | DifferentialDiagnosisFile | EdfSignalFile | WfdbSignalFile | VendorSignalFile => {
-                (None, Some(Fixed::False), None, Some(Fixed::False))
+            OmopTableFile | IntakeFormFile | DicomWaveformFile => (None, None, None, Some(ClassFlag::Default)),
+            ConsentFile | SensorMeasureFile => {
+                (None, Some(ClassFlag::Default), Some(ClassFlag::Default), Some(ClassFlag::Default))
             }
-            ClinicalDocumentFile => (None, None, Some(Fixed::Always), None),
+            GeneticTestResultFile | DifferentialDiagnosisFile | EdfSignalFile | WfdbSignalFile | VendorSignalFile => {
+                (None, Some(ClassFlag::Default), None, Some(ClassFlag::Default))
+            }
+            ClinicalDocumentFile => (None, None, Some(ClassFlag::Always), None),
             DocumentationFile => {
-                let f = Some(Fixed::False);
+                let f = Some(ClassFlag::Default);
                 (f, f, f, f)
             }
-            ImageFile | AudioFile | VideoFile => (None, Some(Fixed::False), None, None),
-            FacialImagingFile => (None, None, None, Some(Fixed::Always)),
+            ImageFile | AudioFile | VideoFile => (None, Some(ClassFlag::Default), None, None),
+            FacialImagingFile => (None, None, None, Some(ClassFlag::Always)),
             _ => (None, None, None, None),
         };
         match f {
@@ -275,7 +283,7 @@ impl FileClass {
     }
     /// Classes whose per-file sensitivity holds notes only (`FixedSensitivity`).
     pub fn sensitivity_notes_only(self) -> bool {
-        Flag::ALL.iter().all(|f| self.fixed(*f) == Some(Fixed::NotApplicable))
+        Flag::ALL.iter().all(|f| self.class_flag(*f) == Some(ClassFlag::NotApplicable))
     }
     /// Sequencing reads, alignments, variants and expression (not index files).
     pub fn is_genomics(self) -> bool {
@@ -289,6 +297,18 @@ impl FileClass {
     /// Classes whose schema requires an imaging `measurementTechnique`.
     pub fn is_imaging(self) -> bool {
         matches!(self, FileClass::DicomImageFile | FileClass::ImageFile | FileClass::FacialImagingFile)
+    }
+    /// The class's `fileSetClass` annotation: the set class every file of the class belongs to.
+    pub fn file_set_class(self) -> Option<SetClass> {
+        use FileClass::*;
+        Some(match self {
+            FhirBundleFile => SetClass::FhirBundleCollection,
+            FhirResourceFile => SetClass::FhirResourceCollection,
+            FhirNdjsonFile => SetClass::FhirBulkExport,
+            OmopTableFile => SetClass::OmopCdmInstance,
+            CcdaDocumentFile => SetClass::CcdaDocumentSet,
+            _ => return None,
+        })
     }
 }
 
@@ -712,13 +732,15 @@ impl FileObject {
         self.additional_type.modality()
     }
 
-    /// The effective value of a sensitivity flag: the value the class fixes,
-    /// else the file override, else the header.
+    /// The effective value of a sensitivity flag, in rddc-model's order: the
+    /// value the class fixes, else the file override, else the header, else
+    /// the class default. `None` is unknown, which is read as true.
     pub fn effective_flag(&self, header: &SensitivityDeclaration, f: Flag) -> Option<bool> {
-        if let Some(x) = self.additional_type.fixed(f) {
+        let annotation = self.additional_type.class_flag(f);
+        if let Some(x) = annotation.filter(|x| x.fixes()) {
             return Some(x.as_bool());
         }
-        self.sensitivity.as_ref().and_then(|s| s.flag(f)).or(header.flag(f))
+        self.sensitivity.as_ref().and_then(|s| s.flag(f)).or(header.flag(f)).or(annotation.map(ClassFlag::as_bool))
     }
 }
 

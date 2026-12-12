@@ -200,6 +200,10 @@ pub(super) fn detect(
         if let Some(kind) = identifiers::identifier_column(h) {
             det.identifier_columns.push((h.clone(), kind));
         }
+        // A dictionary's columns describe other files and hold no subject-level content.
+        if dictionary {
+            continue;
+        }
         if identifiers::is_zip_column(h) {
             det.flags.insert(Flag::ContainsSubStateGeography);
         }

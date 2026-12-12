@@ -788,7 +788,7 @@ fn file_object(it: &Item, header: &SensitivityDeclaration) -> FileObject {
         origins.push(note("/bundleType", Origin::Inferred, "default", Some(0.0)));
     }
     // A flag the class fixes is never set per file.
-    for flag in d.flags.iter().filter(|f| d.class.fixed(**f).is_none()) {
+    for flag in d.flags.iter().filter(|f| !d.class.class_flag(**f).is_some_and(ClassFlag::fixes)) {
         if header.flag(*flag) == Some(false) {
             s.set_flag(*flag, Some(true));
             origins.push(note(&format!("/sensitivity/{}", flag.as_str()), Origin::Detected, "content", None));

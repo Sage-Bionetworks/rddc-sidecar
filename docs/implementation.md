@@ -106,11 +106,39 @@ vendored with the schemas; `tests/classes.rs` checks the tool's table
 against it). `register.modality` skips `DocumentationFile`s: modality
 `metadata` accompanies registered data and is not registered itself.
 
-**Fixed sensitivity flags.** A class can fix a flag (`false`, `always` or
-`n/a` in `data.yaml`). The generator never writes a per-file flag the class
-fixes, and the validator uses the class's value as the file's effective
-flag. `sensitivity.free_text_contradiction` compares the batch's
-`containsFreeText` with `ClinicalDocumentFile`, which fixes it.
+**Class sensitivity flags.** A class can fix a flag (`always` or `n/a` in
+`data.yaml`) or give its default (`false`). A file's effective flag follows
+rddc-model's order: what the class fixes, else the file's value, else the
+batch's, else the class default, else unknown, which is read as true. The
+generator writes no per-file flag for a flag that its class fixes. A file whose
+content shows a flag that the batch declares false gets a per-file true, even
+when its class defaults the flag.
+`sensitivity.free_text_contradiction` compares the batch's `containsFreeText`
+with `ClinicalDocumentFile`, which fixes it.
+
+**Class table.** `schema --classes` prints the class annotations that the
+generator and validator read and the JSON Schema leaves out. It reads them
+from the table in `model.rs`, which `tests/classes.rs` checks against
+`data.yaml`. It does not print `structure`, `rai:dataCollectionType`,
+`identifying` or `embedsFiles`, which no rule of the tool reads; a consumer
+that needs them reads `data.yaml`. For each class the schema accepts as a
+`cr:FileObject`, it gives
+the `modality`; `fixedSensitivity`, from `always` (true), `n/a` (false) and
+`biometric` (`containsBiometricIdentifiers` true); `defaultSensitivity`, from
+`false`; and `fileSetClass`, which is `null` when the class has none. The
+output names the tool, schema and rddc-model versions, so a consumer that pins
+one release gets both the schema and the table from it.
+
+**`inspect --files`.** Lists each file with its `contentUrl`, `@id`,
+`additionalType`, the class's `modality`, its `sensitivity` and its
+`fileSets` (`@id` and `conformsTo`), as JSON whatever `--format` says. The
+sensitivity holds every flag of the batch's sensitivity, resolved for the
+file: `directIdentifiersRemoved`
+and `synthetic` (false when absent) are the batch's, and each `contains*` flag
+follows the order under "Class sensitivity flags", with unknown written as
+true. Set membership is the validator's: `hasPart`, plus the files that
+`includes` matches and `excludes` does not. The generator leaves out `hasPart`
+above 10,000 members, so the globs give a large set's members.
 
 **Documentation by path.** A Markdown file (`.md`, `.markdown`) under a
 directory named `docs` at any depth is a `DocumentationFile`. Other text stays
