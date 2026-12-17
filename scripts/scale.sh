@@ -27,7 +27,7 @@ for i in range(n):
     with open(os.path.join(d, f"doc_{i:07d}.xml"), "w") as f:
         f.write(doc.format(i % (n // 2 or 1)))
 PY
-common=(--contributor-id ta2-site-a --source-id src-1 --bucket rddc-deposit --prefix '{sourceId}/{batchId}/'
+common=(--contributor-id ta2-site-a --contributor-contact data@site-a.example --source-id src-1 --bucket rddc-deposit --prefix '{sourceId}/{batchId}/'
         --batch-id scale --attest-direct-identifiers-removed --quiet --output "$work/sidecar.json" --force)
 measure() { /usr/bin/time -f "  %e s, %M KiB peak RSS" "$@" > /dev/null || true; }
 echo "generate ($n files)"; measure "$bin" generate "$batch" "${common[@]}"
